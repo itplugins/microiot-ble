@@ -3,16 +3,17 @@
 <style>*{box-sizing:border-box}body{margin:0 auto;max-width:520px;padding:16px;font:17px/1.4 system-ui,-apple-system,"Noto Sans Thai",sans-serif;background:#fff;color:#14181d}h1{font-size:24px;margin:4px 0 12px}
 .card{border:1px solid #ccd3db;border-radius:16px;padding:14px;margin:12px 0}.lab{font-weight:600;margin-bottom:8px}label{display:block;font-weight:600;margin-bottom:6px}
 input{width:100%;font:inherit;font-size:22px;padding:10px;border:1px solid #9aa5b1;border-radius:12px;text-align:center}button{width:100%;font:inherit;font-size:22px;font-weight:600;padding:16px;border:0;border-radius:12px;color:#fff;background:#1a73e8;margin-top:10px}button:disabled{opacity:.35!important}button.alt{background:none;border:1px solid #9aa5b1;color:#5f6b7a;font-size:15px;font-weight:500;padding:10px}
-.num{display:grid;grid-template-columns:72px 1fr 72px;gap:10px}.num button{margin:0;padding:10px 0;font-size:28px}.time{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}.col{display:flex;flex-direction:column;gap:6px}.col button{margin:0;padding:10px 0;font-size:28px}#st{margin-top:10px;color:#5f6b7a}#st.ok{color:#1e9e55}#st.bad{color:#d93025}#no{background:#fff4d6;border-radius:12px;padding:12px}.foot{font-size:13px;color:#5f6b7a}
-@media(prefers-color-scheme:dark){body{background:#14181d;color:#e8eaed}.card{border-color:#30343c}input{background:#1f252d;color:#e8eaed;border-color:#4a525c}#no{background:#3a2e10}}</style></head>
+.num{display:grid;grid-template-columns:72px 1fr 72px;gap:10px}.num button{margin:0;padding:10px 0;font-size:28px}.time{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}.col{display:flex;flex-direction:column;gap:6px}.col button{margin:0;padding:10px 0;font-size:28px}#st{margin-top:10px;color:#5f6b7a}#states{position:sticky;top:0;z-index:2;background:#fff;padding:1px 0}#states:empty{display:none}#states:has(>:nth-child(3)){position:static}.state{display:grid;grid-template-columns:1fr auto;align-content:center;align-items:center;column-gap:10px;min-height:84px;margin:6px 0;padding:8px 14px;color:#5f6b7a}.state .lab{grid-column:1;margin:0}.phase{grid-column:1;font-size:19px;font-weight:600}.left{grid-column:2;grid-row:1/span 2;font-size:36px;font-weight:700;font-variant-numeric:tabular-nums}.state.s1{color:#e8891a;border-color:#e8891a}.state.s2{color:#1e9e55;border-color:#1e9e55}.state.s3{color:#1a73e8;border-color:#1a73e8}#st.ok{color:#1e9e55}#st.bad{color:#d93025}#no{background:#fff4d6;border-radius:12px;padding:12px}.foot{font-size:13px;color:#5f6b7a}
+@media(prefers-color-scheme:dark){body,#states{background:#14181d}body{color:#e8eaed}.card{border-color:#30343c}input{background:#1f252d;color:#e8eaed;border-color:#4a525c}#no{background:#3a2e10}}</style></head>
 <body><h1>MicroIoT-Timer</h1>
 <div id="no" hidden>ต้องใช้ Chrome หรือ Edge (คอมพิวเตอร์/Android) · iPhone และ iPad ใช้แอปเบราว์เซอร์ที่รองรับ Web Bluetooth เช่น Bluefy · ต้องเปิดหน้านี้ผ่าน https หรือ localhost</div>
 <div class="card"><label for="key">รหัสปลดล็อก</label><input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="conn">เชื่อมต่อ</button><button id="all" class="alt">หาไม่เจอ? ค้นหาทุกอุปกรณ์</button><div id="st"></div></div>
+<div id="states"></div>
 <div id="items"></div>
 <p class="foot">เปลี่ยนเวลาระหว่างนับ มีผลในรอบถัดไป · สร้างด้วย MicroIoT Blocks · ข้อมูล Bluetooth ไม่ได้เข้ารหัส อย่าใช้ควบคุมของอันตราย</p>
 <script>(function app(CFG, doc, nav, setT, clearT) {
     const $ = (id) => doc.getElementById(id), enc = new TextEncoder(), dec = new TextDecoder();
-    let dev = null, queue = Promise.resolve(), chars = {};
+    let dev = null, queue = Promise.resolve(), chars = {}, session = 0;
     const ui = [], status = (t, cls) => { $('st').textContent = t; $('st').className = cls || ''; };
     const connected = () => !!(dev && dev.gatt && dev.gatt.connected);
     const write = (c, s) => (c.writeValueWithResponse ? c.writeValueWithResponse(enc.encode(s)) : c.writeValue(enc.encode(s)));
@@ -21,10 +22,32 @@ input{width:100%;font:inherit;font-size:22px;padding:10px;border:1px solid #9aa5
     function enable(on) { for (const u of ui) for (const e of u.controls) e.disabled = !on; $('conn').textContent = on ? 'ตัดการเชื่อมต่อ' : 'เชื่อมต่อ'; $('all').hidden = on; }
     // ข้อความผิดพลาดของแต่ละเบราว์เซอร์ต่างกัน (บางตัวส่งมาแค่ตัวเลข): แสดงทุกส่วนที่มี
     const errText = (e) => (e && typeof e === 'object' ? [e.name, e.message, e.code].filter((x) => x !== undefined && x !== '').join(' · ') : String(e)) || 'ไม่ทราบสาเหตุ';
-    function lost() { chars = {}; enable(false); status('ไม่ได้เชื่อมต่อ', 'bad'); }
+    function lost() { session++; chars = {}; enable(false); status('ไม่ได้เชื่อมต่อ', 'bad'); blank(); }
+    // การ์ดสถานะไทม์เมอร์ (โหนด "BLE: สถานะไทม์เมอร์") — บอร์ดส่ง "สถานะ,วินาทีที่เหลือ"
+    const timers = (CFG.status || []).map((s) => ({ s, ph: -1 }));
+    const two = (n) => (n < 10 ? '0' : '') + n;
+    function clock(n) { if (n < 0) return '--:--'; const d = Math.floor(n / 86400), h = Math.floor(n / 3600) % 24, m = Math.floor(n / 60) % 60, x = two(n % 60); return d ? d + 'd ' + two(h) + ':' + two(m) + ':' + x : h ? h + ':' + two(m) + ':' + x : two(m) + ':' + x; }
+    function showState(t, raw) {
+      const m = /^([0-3]),(-1|\d{1,8})$/.exec(String(raw)); if (!m) return;
+      t.ph = Number(m[1]); t.name.textContent = t.s.text[t.ph]; t.left.textContent = clock(Number(m[2])); t.box.className = 'card state s' + t.ph;
+    }
+    function blank() { for (const t of timers) { t.ph = -1; t.get = null; t.name.textContent = 'ไม่ได้เชื่อมต่อ'; t.left.textContent = '--:--'; t.box.className = 'card state'; } }
+    // รับการแจ้งเตือนจากบอร์ด และถามซ้ำเป็นสำรอง (สมัครรับไม่ได้ = ทุก 1 วินาที · สมัครได้แต่เงียบ = ทุก 3 วินาที)
+    async function watch(t, c, mine) {
+      t.get = async () => { if (mine === session) showState(t, await read(c)); }; t.quiet = 0; t.every = 1;
+      try { c.addEventListener('characteristicvaluechanged', (e) => { if (mine === session) { t.quiet = 0; showState(t, dec.decode(e.target.value)); } }); await c.startNotifications(); t.every = 3; } catch (e) { /* ใช้การถามซ้ำ */ }
+      try { await t.get(); } catch (e) { t.name.textContent = 'อ่านสถานะไม่ได้'; }
+    }
+    function poll(mine) { // อ่านผ่านคิวเดียวกับคำสั่ง (คำสั่ง BLE ซ้อนกันไม่ได้)
+      setT(() => {
+        if (mine !== session || !connected()) return;
+        queue = queue.then(async () => { for (const t of timers) if (t.get && ++t.quiet >= t.every) { t.quiet = 0; try { await t.get(); } catch (e) { if (mine === session) t.name.textContent = 'อ่านสถานะไม่ได้'; } } }).then(() => poll(mine));
+      }, 1000);
+    }
     async function connect(all) {
       if (connected()) { dev.gatt.disconnect(); lost(); return; }
       let step = 'เลือกอุปกรณ์';
+      const mine = ++session;
       try {
         status('กำลังค้นหา ' + CFG.name + ' …');
         dev = await nav.bluetooth.requestDevice(all === true ? { acceptAllDevices: true, optionalServices: [CFG.service] } : { filters: [{ name: CFG.name }], optionalServices: [CFG.service] });
@@ -35,8 +58,12 @@ input{width:100%;font:inherit;font-size:22px;padding:10px;border:1px solid #9aa5
         step = 'หาช่องปลดล็อก'; chars.unlock = await svc.getCharacteristic(CFG.unlock);
         for (const it of CFG.items) { step = 'หาช่อง ' + it.title; chars[it.uuid] = await svc.getCharacteristic(it.uuid); }
         let unread = ''; for (const u of ui) { try { u.show(await read(chars[u.it.uuid])); } catch (e) { unread = ' (อ่านค่าปัจจุบันไม่ได้: ' + errText(e) + ')'; } }
+        // สถานะไทม์เมอร์ไม่บังคับ: บอร์ดที่ยังเป็นโปรแกรมเก่าไม่มีช่องนี้ ปุ่มสั่งงานต้องใช้ได้ต่อ
+        for (const t of timers) { let c; try { c = await svc.getCharacteristic(t.s.uuid); } catch (e) { t.name.textContent = 'บอร์ดไม่มีช่องสถานะ (แฟลชโปรแกรมใหม่)'; continue; } await watch(t, c, mine); }
+        if (mine !== session) return; // หลุดระหว่างตั้งค่า: lost() แสดงผลแล้ว
         enable(true); status('เชื่อมต่อแล้ว' + unread, 'ok');
-      } catch (e) { if (connected()) dev.gatt.disconnect(); chars = {}; enable(false); status('เชื่อมต่อไม่สำเร็จที่ขั้น "' + step + '": ' + errText(e), 'bad'); }
+        if (timers.some((t) => t.get)) poll(mine);
+      } catch (e) { if (connected()) dev.gatt.disconnect(); session++; chars = {}; enable(false); blank(); status('เชื่อมต่อไม่สำเร็จที่ขั้น "' + step + '": ' + errText(e), 'bad'); }
     }
     // บอร์ดล็อกการเขียนเมื่อเงียบเกิน 60 วินาที: ตรวจก่อนเขียนทุกครั้ง ใส่รหัสให้ครั้งเดียว ไม่ลองรหัสเดิมซ้ำเมื่อผิด (กันถูกล็อก)
     async function ensureUnlocked() {
@@ -62,6 +89,11 @@ input{width:100%;font:inherit;font-size:22px;padding:10px;border:1px solid #9aa5
     function send(u, steps) { return run([...pending(u), [u, steps]]); }
     function later(u, text) { u.next = text; if (u.timer) clearT(u.timer); u.timer = setT(() => { u.timer = null; run([[u, [[text, 0]]]]); }, 600); }
     const el = (tag, text, cls, to) => { const x = doc.createElement(tag); if (text) x.textContent = text; if (cls) x.className = cls; to.appendChild(x); return x; };
+    for (const t of timers) {
+      t.box = el('div', '', 'card state', $('states')); if (t.s.title) el('div', t.s.title, 'lab', t.box);
+      t.name = el('div', '', 'phase', t.box); t.left = el('div', '', 'left', t.box);
+    }
+    blank();
     for (const it of CFG.items) {
       const card = el('div', '', 'card', $('items')), u = { it, controls: [], show: () => {} }; ui.push(u);
       const btn = (text, to) => { const b = el('button', text, '', to); b.style.background = it.color; u.controls.push(b); return b; };
@@ -96,6 +128,6 @@ input{width:100%;font:inherit;font-size:22px;padding:10px;border:1px solid #9aa5
     $('all').onclick = () => connect(true);
     enable(false);
     if (!nav.bluetooth) { $('no').hidden = false; $('conn').disabled = true; $('all').disabled = true; status('เบราว์เซอร์นี้ใช้ Bluetooth ไม่ได้', 'bad'); } else status('ไม่ได้เชื่อมต่อ');
-    return { connect, send, ui };
-  })({"name":"MicroIoT-Timer","service":"56420002-6f2a-4b0c-9d1e-3f7a8c5e1b00","unlock":"5642002f-6f2a-4b0c-9d1e-3f7a8c5e1b00","items":[{"uuid":"56420020-6f2a-4b0c-9d1e-3f7a8c5e1b00","title":"เวลารอ","kind":"time","min":0,"max":86400,"initial":300,"color":"#1a73e8"},{"uuid":"56420021-6f2a-4b0c-9d1e-3f7a8c5e1b00","title":"เวลาทำงาน","kind":"time","min":0,"max":86400,"initial":3600,"color":"#1a73e8"},{"uuid":"56420022-6f2a-4b0c-9d1e-3f7a8c5e1b00","title":"เริ่ม","kind":"button","min":0,"max":1,"initial":0,"color":"#1e9e55"},{"uuid":"56420023-6f2a-4b0c-9d1e-3f7a8c5e1b00","title":"หยุด","kind":"button","min":0,"max":1,"initial":0,"color":"#d93025"}]}, document, navigator, function (f, ms) { return setTimeout(f, ms); }, function (t) { clearTimeout(t); });</script>
+    return { connect, send, ui, timers };
+  })({"name":"MicroIoT-Timer","service":"56420002-6f2a-4b0c-9d1e-3f7a8c5e1b00","unlock":"5642002f-6f2a-4b0c-9d1e-3f7a8c5e1b00","items":[{"uuid":"56420020-6f2a-4b0c-9d1e-3f7a8c5e1b00","title":"เวลารอ","kind":"time","min":0,"max":86400,"initial":300,"color":"#1a73e8"},{"uuid":"56420021-6f2a-4b0c-9d1e-3f7a8c5e1b00","title":"เวลาทำงาน","kind":"time","min":0,"max":86400,"initial":3600,"color":"#1a73e8"},{"uuid":"56420022-6f2a-4b0c-9d1e-3f7a8c5e1b00","title":"เริ่ม","kind":"button","min":0,"max":1,"initial":0,"color":"#1e9e55"},{"uuid":"56420023-6f2a-4b0c-9d1e-3f7a8c5e1b00","title":"หยุด","kind":"button","min":0,"max":1,"initial":0,"color":"#d93025"}],"status":[{"uuid":"56420030-6f2a-4b0c-9d1e-3f7a8c5e1b00","title":"สถานะ","text":["พร้อม","กำลังรอ","กำลังทำงาน","ครบเวลา"]}]}, document, navigator, function (f, ms) { return setTimeout(f, ms); }, function (t) { clearTimeout(t); });</script>
 </body></html>
