@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>MicroIoT-Timer</title>
+<style>*{box-sizing:border-box}body{margin:0 auto;max-width:520px;padding:16px;font:17px/1.4 system-ui,-apple-system,"Noto Sans Thai",sans-serif;background:#fff;color:#14181d}h1{font-size:24px;margin:4px 0 12px}
+.card{border:1px solid #ccd3db;border-radius:16px;padding:14px;margin:12px 0}.lab{font-weight:600;margin-bottom:8px}label{display:block;font-weight:600;margin-bottom:6px}
+input{width:100%;font:inherit;font-size:22px;padding:10px;border:1px solid #9aa5b1;border-radius:12px;text-align:center}button{width:100%;font:inherit;font-size:22px;font-weight:600;padding:16px;border:0;border-radius:12px;color:#fff;background:#1a73e8;margin-top:10px}button:disabled{opacity:.35!important}
+.num{display:grid;grid-template-columns:72px 1fr 72px;gap:10px}.num button{margin:0;padding:10px 0;font-size:28px}.time{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;text-align:center}.col{display:flex;flex-direction:column;gap:6px}.col button{margin:0;padding:10px 0;font-size:28px}#st{margin-top:10px;color:#5f6b7a}#st.ok{color:#1e9e55}#st.bad{color:#d93025}#no{background:#fff4d6;border-radius:12px;padding:12px}.foot{font-size:13px;color:#5f6b7a}
+@media(prefers-color-scheme:dark){body{background:#14181d;color:#e8eaed}.card{border-color:#30343c}input{background:#1f252d;color:#e8eaed;border-color:#4a525c}#no{background:#3a2e10}}</style></head>
+<body><h1>MicroIoT-Timer</h1>
+<div id="no" hidden>ต้องใช้ Chrome หรือ Edge (คอมพิวเตอร์/Android) · iPhone และ iPad ใช้แอปเบราว์เซอร์ที่รองรับ Web Bluetooth เช่น Bluefy · ต้องเปิดหน้านี้ผ่าน https หรือ localhost</div>
+<div class="card"><label for="key">รหัสปลดล็อก</label><input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"><button id="conn">เชื่อมต่อ</button><div id="st"></div></div>
+<div id="items"></div>
+<p class="foot">เปลี่ยนเวลาระหว่างนับ มีผลในรอบถัดไป · สร้างด้วย MicroIoT Blocks · ข้อมูล Bluetooth ไม่ได้เข้ารหัส อย่าใช้ควบคุมของอันตราย</p>
+<script>(function app(CFG, doc, nav, setT, clearT) {
+    const $ = (id) => doc.getElementById(id), enc = new TextEncoder(), dec = new TextDecoder();
+    let dev = null, queue = Promise.resolve(), chars = {};
+    const ui = [], status = (t, cls) => { $('st').textContent = t; $('st').className = cls || ''; };
+    const connected = () => !!(dev && dev.gatt && dev.gatt.connected);
+    const write = (c, s) => (c.writeValueWithResponse ? c.writeValueWithResponse(enc.encode(s)) : c.writeValue(enc.encode(s)));
+    const read = async (c) => dec.decode(await c.readValue());
+    const wait = (ms) => new Promise((r) => setT(r, ms));
+    function enable(on) { for (const u of ui) for (const e of u.controls) e.disabled = !on; $('conn').textContent = on ? 'ตัดการเชื่อมต่อ' : 'เชื่อมต่อ'; }
+    function lost() { chars = {}; enable(false); status('ไม่ได้เชื่อมต่อ', 'bad'); }
+    async function connect() {
+      if (connected()) { dev.gatt.disconnect(); lost(); return; }
+      try {
+        status('กำลังค้นหา ' + CFG.name + ' …');
+        dev = await nav.bluetooth.requestDevice({ filters: [{ name: CFG.name }], optionalServices: [CFG.service] });
+        dev.addEventListener('gattserverdisconnected', lost);
+        const svc = await (await dev.gatt.connect()).getPrimaryService(CFG.service);
+        chars.unlock = await svc.getCharacteristic(CFG.unlock);
+        for (const it of CFG.items) chars[it.uuid] = await svc.getCharacteristic(it.uuid);
+        for (const u of ui) u.show(await read(chars[u.it.uuid]));
+        enable(true); status('เชื่อมต่อแล้ว', 'ok');
+      } catch (e) { if (connected()) dev.gatt.disconnect(); chars = {}; enable(false); status('เชื่อมต่อไม่สำเร็จ: ' + (e && e.message ? e.message : e), 'bad'); }
+    }
+    // บอร์ดล็อกการเขียนเมื่อเงียบเกิน 60 วินาที: ตรวจก่อนเขียนทุกครั้ง ใส่รหัสให้ครั้งเดียว ไม่ลองรหัสเดิมซ้ำเมื่อผิด (กันถูกล็อก)
+    async function ensureUnlocked() {
+      if ((await read(chars.unlock)) === 'unlocked') return;
+      const k = $('key').value;
+      if (!k) throw new Error('ใส่รหัสปลดล็อกก่อน');
+      let ok = false;
+      try { await write(chars.unlock, k); ok = (await read(chars.unlock)) === 'unlocked'; } catch (e) { if (!connected()) throw e; }
+      if (!ok) { $('key').value = ''; throw new Error('รหัสไม่ถูกต้อง หรือบอร์ดล็อกอยู่ (ผิด 5 ครั้งต้องรอ 60 วินาที)'); }
+    }
+    function run(jobs) { // คำสั่ง BLE ซ้อนกันไม่ได้: ต่อคิวทีละชุด · ชุดเดียวกันทำตามลำดับ ล้มตัวไหนหยุดทั้งชุด (ไม่สั่งเริ่มด้วยค่าเก่า)
+      queue = queue.then(async () => {
+        if (!connected()) return;
+        status('กำลังส่ง …');
+        await ensureUnlocked();
+        for (const [u, steps] of jobs) { for (const [value, pause] of steps) { await write(chars[u.it.uuid], value); if (pause) await wait(pause); } u.show(await read(chars[u.it.uuid])); }
+        status('ส่งแล้ว: ' + jobs[jobs.length - 1][0].it.title, 'ok');
+      }).catch((e) => { status(connected() ? (e && e.message ? e.message : String(e)) : 'หลุดการเชื่อมต่อ', 'bad'); });
+      return queue;
+    }
+    // ค่าที่เพิ่งแก้แต่ยังรอส่ง ต้องถึงบอร์ดก่อนคำสั่งอื่นเสมอ (ไทม์เมอร์ล็อกเวลาตอนกดเริ่ม)
+    function pending(except) { const out = []; for (const x of ui) if (x !== except && x.timer) { clearT(x.timer); x.timer = null; out.push([x, [[x.next, 0]]]); } return out; }
+    function send(u, steps) { return run([...pending(u), [u, steps]]); }
+    function later(u, text) { u.next = text; if (u.timer) clearT(u.timer); u.timer = setT(() => { u.timer = null; run([[u, [[text, 0]]]]); }, 600); }
+    const el = (tag, text, cls, to) => { const x = doc.createElement(tag); if (text) x.textContent = text; if (cls) x.className = cls; to.appendChild(x); return x; };
+    for (const it of CFG.items) {
+      const card = el('div', '', 'card', $('items')), u = { it, controls: [], show: () => {} }; ui.push(u);
+      const btn = (text, to) => { const b = el('button', text, '', to); b.style.background = it.color; u.controls.push(b); return b; };
+      if (it.kind === 'button') { btn(it.title, card).onclick = () => send(u, [['1', 500], ['0', 0]]); continue; }
+      el('div', it.title, 'lab', card);
+      if (it.kind === 'switch') {
+        let on = false; const b = btn('ปิด', card);
+        u.show = (v) => { on = Number(v) > 0.5; b.textContent = on ? 'เปิดอยู่ (กดเพื่อปิด)' : 'ปิดอยู่ (กดเพื่อเปิด)'; b.style.opacity = on ? 1 : 0.6; };
+        b.onclick = () => send(u, [[on ? '0' : '1', 0]]); continue;
+      }
+      const clamp = (v) => Math.min(it.max, Math.max(it.min, v));
+      const input = (to) => { const x = el('input', '', '', to); x.type = 'number'; x.inputMode = 'decimal'; u.controls.push(x); return x; };
+      if (it.kind === 'time') { // ค่าเป็นวินาที แสดงเป็น ชม./นาที/วินาที · ทดข้ามช่อง
+        const grid = el('div', '', 'time', card), boxes = [];
+        const paint = (t) => { const n = Math.round(Number(t)) || 0; [Math.floor(n / 3600), Math.floor(n / 60) % 60, n % 60].forEach((v, k) => { boxes[k].value = v; }); };
+        const total = () => boxes.reduce((s, x, k) => s + (Number(x.value) || 0) * [3600, 60, 1][k], 0);
+        const commit = (t) => { const n = Math.round(clamp(t)); paint(n); later(u, String(n)); };
+        [['ชม.', 3600], ['นาที', 60], ['วินาที', 1]].forEach(([name, unit]) => {
+          const col = el('div', '', 'col', grid), plus = btn('+', col), box = input(col), minus = btn('−', col); el('span', name, '', col); boxes.push(box);
+          plus.onclick = () => commit(total() + unit); minus.onclick = () => commit(total() - unit); box.onchange = () => commit(total());
+        });
+        paint(it.initial); u.show = (v) => { if (!u.timer) paint(v); }; continue;
+      }
+      const row = el('div', '', 'num', card), minus = btn('−', row), box = input(row), plus = btn('+', row);
+      box.min = it.min; box.max = it.max; box.step = 'any'; box.value = it.initial;
+      const commit = (v) => { box.value = Math.round(clamp(v) * 1000) / 1000; later(u, String(box.value)); };
+      u.show = (v) => { if (!u.timer) box.value = v; };
+      minus.onclick = () => commit(Number(box.value) - 1); plus.onclick = () => commit(Number(box.value) + 1);
+      box.onchange = () => { if (box.value !== '' && Number.isFinite(Number(box.value))) commit(Number(box.value)); };
+    }
+    $('conn').onclick = connect;
+    enable(false);
+    if (!nav.bluetooth) { $('no').hidden = false; $('conn').disabled = true; status('เบราว์เซอร์นี้ใช้ Bluetooth ไม่ได้', 'bad'); } else status('ไม่ได้เชื่อมต่อ');
+    return { connect, send, ui };
+  })({"name":"MicroIoT-Timer","service":"56420002-6f2a-4b0c-9d1e-3f7a8c5e1b00","unlock":"5642002f-6f2a-4b0c-9d1e-3f7a8c5e1b00","items":[{"uuid":"56420020-6f2a-4b0c-9d1e-3f7a8c5e1b00","title":"เวลารอ","kind":"time","min":0,"max":86400,"initial":300,"color":"#1a73e8"},{"uuid":"56420021-6f2a-4b0c-9d1e-3f7a8c5e1b00","title":"เวลาทำงาน","kind":"time","min":0,"max":86400,"initial":3600,"color":"#1a73e8"},{"uuid":"56420022-6f2a-4b0c-9d1e-3f7a8c5e1b00","title":"เริ่ม","kind":"button","min":0,"max":1,"initial":0,"color":"#1e9e55"},{"uuid":"56420023-6f2a-4b0c-9d1e-3f7a8c5e1b00","title":"หยุด","kind":"button","min":0,"max":1,"initial":0,"color":"#d93025"}]}, document, navigator, function (f, ms) { return setTimeout(f, ms); }, function (t) { clearTimeout(t); });</script>
+</body></html>
